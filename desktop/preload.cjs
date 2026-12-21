@@ -1,0 +1,12 @@
+const {contextBridge,ipcRenderer} = require('electron')
+contextBridge.exposeInMainWorld('notesAPI',{
+  mac: process.platform==='darwin',
+  list:()=>ipcRenderer.sendSync('library','list'),
+  add:()=>ipcRenderer.sendSync('library','add'),
+  save:note=>ipcRenderer.sendSync('library','save',note),
+  sync:(action,address)=>ipcRenderer.invoke('sync',action,address),
+  importFiles:()=>ipcRenderer.invoke('import'),
+  exportFile:id=>ipcRenderer.invoke('export',id),
+  link:href=>ipcRenderer.invoke('link',href),
+  command:callback=>ipcRenderer.on('command',(_,id)=>callback(id))
+})

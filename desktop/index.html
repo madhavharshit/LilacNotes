@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; form-action 'none'; base-uri 'none'">
+<title>EasyNotes</title>
+<link rel="stylesheet" href="style.css">
+<script defer src="../node_modules/lucide/dist/umd/lucide.min.js"></script>
+<script defer src="../node_modules/markdown-it/dist/browser/markdown-it.umd.min.js"></script>
+<script defer src="renderer.js"></script>
+</head>
+<body>
+<aside>
+  <div id="drag"><button id="importNotes" title="Import notes (⌘O)"><i data-lucide="import"></i></button></div>
+  <div class="brand"><img src="mark.svg" width="35" alt=""> EasyNotes</div>
+  <button class="primary" id="newNote"><i data-lucide="plus"></i>New note <kbd>⌘N</kbd></button>
+  <label class="search"><i data-lucide="search"></i><input id="search" type="search" placeholder="Search notes" aria-label="Search notes"></label>
+  <nav>
+    <button data-filter="all" class="active"><i data-lucide="notebook-text"></i>All notes <span>0</span></button>
+    <button data-filter="pinned"><i data-lucide="pin"></i>Pinned <span>0</span></button>
+    <button data-filter="trash"><i data-lucide="trash-2"></i>Trash <span>0</span></button>
+  </nav>
+  <div class="section"><span id="sectionName">Recent</span><button id="sort" title="Change sorting"><i data-lucide="arrow-down-wide-narrow"></i></button></div>
+  <div id="list"></div>
+  <button id="sync"><i data-lucide="monitor-smartphone"></i><div>Device sync<small id="state">Set up sync</small></div><i data-lucide="chevron-right"></i></button>
+</aside>
+<main>
+  <header><button id="toggle" title="Toggle sidebar"><i data-lucide="panel-left"></i></button>
+    <span id="saveStatus"></span>
+    <div id="tools" hidden>
+      <div class="tabs"><button id="write" class="active"><i data-lucide="pencil"></i>Write</button><button id="preview"><i data-lucide="book-open"></i>Preview</button></div>
+      <button id="pin" title="Pin note"><i data-lucide="pin"></i></button>
+      <button id="exportNote" title="Export Markdown"><i data-lucide="download"></i></button>
+      <button id="trash" title="Move to Trash"><i data-lucide="trash-2"></i></button>
+      <button id="restore" hidden><i data-lucide="undo-2"></i>Restore</button>
+    </div>
+  </header>
+  <section id="empty">
+    <img src="paper.svg" alt="" width="244">
+    <h1>Your first note</h1>
+    <p>Write something down, import your notes, or<br>connect your Android device to get started.</p>
+    <div class="row"><button class="primary" id="start"><i data-lucide="square-pen"></i>New note</button>
+    <button class="secondary" id="importEmpty"><i data-lucide="import"></i>Import notes</button></div>
+    <button id="pairEmpty"><i data-lucide="qr-code"></i>Connect Android</button>
+  </section>
+  <section id="editor" hidden>
+    <div id="page">
+      <input id="title" placeholder="Untitled" aria-label="Note title">
+      <div id="format">
+        <button data-prefix="## " title="Heading"><i data-lucide="heading-2"></i></button>
+        <button data-wrap="**" title="Bold"><i data-lucide="bold"></i></button>
+        <button data-wrap="*" title="Italic"><i data-lucide="italic"></i></button>
+        <button data-wrap="~~" title="Strikethrough"><i data-lucide="strikethrough"></i></button>
+        <b></b>
+        <button data-prefix="- " title="Bullets"><i data-lucide="list"></i></button>
+        <button data-prefix="1. " title="Numbered list"><i data-lucide="list-ordered"></i></button>
+        <button data-prefix="- [ ] " title="Task"><i data-lucide="list-checks"></i></button>
+        <button data-prefix="> " title="Quote"><i data-lucide="quote"></i></button>
+        <button data-wrap="`" title="Inline code"><i data-lucide="code"></i></button>
+      </div>
+      <textarea id="body" placeholder="Start writing…" aria-label="Note text"></textarea>
+      <article hidden></article>
+    </div>
+    <footer><span id="date"></span><span id="words"></span></footer>
+  </section>
+</main>
+<dialog>
+  <div class="row"><h2>Device sync</h2><button id="close" title="Close"><i data-lucide="x"></i></button></div>
+  <p>Connect over the same Wi-Fi. Keep EasyNotes open on this computer and the notes list open on Android.</p>
+  <select aria-label="Computer address" id="address"></select>
+  <div id="pair" hidden>
+    <img id="qr" alt="Private pairing QR code" width="216">
+    <p>In <strong>Easy Notes Sync</strong> on Android, go to <strong>Settings → Desktop sync</strong>. Scan this code, then tap <strong>Pair and sync</strong>.</p>
+    <p class="hint">Anyone with the code can read and change your notes. Keep it private. Vault notes are excluded.</p>
+    <button id="copy" class="secondary"><i data-lucide="copy"></i>Copy pairing code</button>
+  </div>
+  <p id="syncInfo"></p>
+  <button class="primary" id="enable">Enable Wi-Fi sync</button>
+  <button id="disable" hidden>Stop sync and revoke access</button>
+</dialog>
+<div id="toast" role="status" hidden></div>
+</body></html>
