@@ -1,6 +1,6 @@
 {
   "name": "easynotes-desktop",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Offline Markdown notebook and local network sync host for Easy Notes Sync on Android",
   "main": "desktop/main.cjs",
   "scripts": {
@@ -17,9 +17,10 @@
     "electron": "^45.8.2"
   },
   "dependencies": {
+    "@fontsource-variable/roboto": "^5.3.1",
     "fflate": "^0.8.4",
-    "lucide": "^1.94.0",
     "markdown-it": "^15.2.0",
+    "material-icons": "^1.13.14",
     "qrcode": "^1.5.4",
     "selfsigned": "^5.5.0"
   },

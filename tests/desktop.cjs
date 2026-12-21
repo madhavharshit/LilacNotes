@@ -1,0 +1,127 @@
+// Run after npm run package with Playwright available. Uses an isolated library.
+const { _electron } = require('playwright')
+const { mkdtempSync } = require('node:fs')
+const { tmpdir } = require('node:os')
+const { join } = require('node:path')
+const assert = require('node:assert/strict')
+const profile = mkdtempSync(join(tmpdir(), 'easy-desktop-'))
+const executablePath = join(
+  process.cwd(),
+  'dist/EasyNotes-darwin-' + process.arch + '/EasyNotes.app/Contents/MacOS/EasyNotes',
+)
+const launch = () => _electron.launch({ executablePath, args: ['--user-data-dir=' + profile] })
+async function run() {
+  let app = await launch()
+  const errors = []
+  try {
+    let w = await app.firstWindow()
+    w.setDefaultTimeout(3500)
+    w.on('pageerror', (e) => {
+      errors.push(e)
+      console.error(e)
+    })
+    w.on('console', (m) => {
+      if (m.type() === 'error') console.error(m.text().slice(0, 200))
+    })
+    const click = (selector) => w.click(selector)
+    const shot = async (name) => {
+      if (!process.env.SCREENSHOTS) return
+      await w.waitForTimeout(350)
+      await w.screenshot({ path: join(process.env.SCREENSHOTS, name + '.png'), scale: 'css' })
+    }
+    await w.emulateMedia({ colorScheme: 'light' })
+    await shot('emptyMac')
+    await click('#newNote')
+    await click('#back')
+    assert.equal(await w.locator('.card').count(), 0)
+    async function add(title, body) {
+      await click('#newNote')
+      await w.fill('#title', title)
+      await w.fill('#body', body)
+      await click('#done')
+    }
+    await add('For Saturday', '[ ] Coffee beans\n[ ] Milk\n[X] Eggs\n[ ] Bread')
+    await add(
+      'Guitar practice',
+      '- Warm up for 5 minutes\n- Work on transitions\n- Record the new bridge',
+    )
+    await add('Reading list', '[X] The Alchemist\n[ ] The Left Hand of Darkness\n[ ] Educated')
+    await add('Print', '```\nprint("Hello")\n```')
+    await add('', '> One day at a time.')
+    await add(
+      'Meeting notes',
+      '## Project timeline\n\n- Finalize **wireframes**\n- Assign tasks\n- Review on ==Thursday==',
+    )
+    await add('Train to Pune', '_Platform 3_\n~~6:15 AM~~  7:05 AM')
+    await add('Packing', '[X] Notebook\n[ ] Headphones\n[ ] Passport\n[ ] Charger')
+    await shot('gridMac')
+    await w.emulateMedia({ colorScheme: 'dark' })
+    await shot('darkMac')
+    await click('.card:first-child input')
+    await click('.card:first-child')
+    assert.equal(await w.isVisible('#readBody'), true)
+    assert.equal(await w.isChecked('article input >> nth=0'), false)
+    await shot('previewMac')
+    await click('#write')
+    await click('#body')
+    await shot('editorMac')
+    await click('button[title=Next]')
+    await click('button[title=Bold]')
+    assert.ok((await w.inputValue('#body')).includes('****'))
+    await click('#undo')
+    await click('#preview')
+    await click('#more')
+    await click('#togglePin')
+    await click('#back')
+    await w.locator('.group').first().waitFor()
+    await shot('pinnedMac')
+    await w.fill('#search', 'Packing')
+    assert.equal(await w.locator('.card').count(), 1)
+    await click('#clear')
+    await w.locator('.card').first().click({ button: 'right' })
+    await w.locator('.card').nth(1).click()
+    assert.equal(await w.innerText('#count'), '2')
+    await click('#trash')
+    await click('#accept')
+    await w.waitForTimeout(400)
+    assert.equal(await w.locator('.card').count(), 6)
+    await click('#settings')
+    await shot('settingsMac')
+    await click('text=Tools')
+    await click('#options button:has-text("Trash")')
+    await click('#all')
+    await click('#restore')
+    await w.waitForTimeout(400)
+    await click('#cancel')
+    await click('#return')
+    await click('text=Colors & Styles')
+    await shot('colorsMac')
+    await click('text=Grid view')
+    await click('#return')
+    await click('#options button:has-text("Device sync")')
+    assert.equal(await w.isVisible('#syncDialog'), true)
+    await click('#close')
+    await click('#return')
+    assert.equal(await w.locator('.card').count(), 8)
+    assert.deepEqual(errors, [])
+    await app.close()
+    app = await launch()
+    w = await app.firstWindow()
+    await w.locator('.card').first().waitFor({ timeout: 3000 })
+    assert.equal(await w.locator('.card').count(), 8)
+    assert.equal(
+      await w
+        .locator('.card')
+        .first()
+        .evaluate((el) => el.clientWidth === el.parentElement.clientWidth),
+      true,
+    )
+    console.log('Packaged desktop interaction checks passed')
+  } finally {
+    await app.close()
+  }
+}
+run().catch((error) => {
+  console.error(error)
+  process.exitCode = 1
+})

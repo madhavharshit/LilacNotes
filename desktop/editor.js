@@ -1,0 +1,237 @@
+const tools = [
+  [
+    ['format_list_bulleted', 'Bullet List', '- '],
+    ['check_box', 'Checkbox', '[ ] '],
+    ['image', 'Insert Image'],
+  ],
+  [
+    ['format_bold', 'Bold', '**', '**'],
+    ['title', 'Header', '# '],
+    ['format_italic', 'Italic', '*', '*'],
+  ],
+  [
+    ['strikethrough_s', 'Strikethrough', '~~', '~~'],
+    ['highlight', 'Highlight', '==', '=='],
+    ['code', 'Code Block', '```\n', '\n```'],
+  ],
+  [
+    ['format_underlined', 'Underline', '_', '_'],
+    ['format_quote', 'Quote', '> '],
+  ],
+]
+async function insert([icon, , prefix, suffix]) {
+  const id = current.id
+  if (icon === 'image') {
+    try {
+      const key = await api.pickPhoto()
+      if (!key || id !== current?.id) return
+      prefix = '!(desktop:' + key + ')'
+    } catch {
+      toast('Unable to read image.')
+      return
+    }
+  }
+  body.focus()
+  const start = body.selectionStart,
+    end = body.selectionEnd
+  const selection = body.value.slice(start, end)
+  if (!suffix && start && body.value[start - 1] !== '\n' && start === end) prefix = '\n' + prefix
+  document.execCommand('insertText', false, prefix + selection + (suffix || ''))
+  if (suffix) body.setSelectionRange(start + prefix.length, end + prefix.length)
+}
+function toolbar() {
+  const active = document.activeElement === body && !reading && current
+  $('undo').hidden = $('redo').hidden = !active
+  $('format').hidden = !active || !prefs.markdown
+  if (!active) return
+  $('undo').disabled = !document.queryCommandEnabled('undo')
+  $('redo').disabled = !document.queryCommandEnabled('redo')
+  if ($('format').dataset.page === String(formatPage)) return
+  $('format').dataset.page = formatPage
+  $('format').replaceChildren()
+  function tool(icon, title, fn, disabled) {
+    const b = make('button')
+    b.append(make('i', '', icon))
+    b.title = title
+    b.onmousedown = (e) => e.preventDefault()
+    b.onclick = fn
+    b.disabled = !!disabled
+    $('format').append(b)
+  }
+  tool(
+    'arrow_back_ios_new',
+    'Previous',
+    () => {
+      formatPage--
+      toolbar()
+    },
+    formatPage === 0,
+  )
+  for (const item of tools[formatPage]) tool(item[0], item[1], () => insert(item))
+  tool(
+    'arrow_forward_ios',
+    'Next',
+    () => {
+      formatPage++
+      toolbar()
+    },
+    formatPage === tools.length - 1,
+  )
+}
+for (const key of ['undo', 'redo']) {
+  $(key).onmousedown = (e) => e.preventDefault()
+  $(key).onclick = () => {
+    body.focus()
+    document.execCommand(key)
+    toolbar()
+  }
+}
+body.onfocus = body.onblur = () => requestAnimationFrame(toolbar)
+body.onkeydown = (e) => {
+  if (!prefs.markdown) return
+  if (e.metaKey || e.ctrlKey) {
+    const item = { b: tools[1][0], i: tools[1][2], u: tools[3][0] }[e.key.toLowerCase()]
+    if (item) {
+      e.preventDefault()
+      insert(item)
+    }
+  }
+}
+let dx = 0,
+  last = 0,
+  locked = false
+$('page').addEventListener(
+  'wheel',
+  (e) => {
+    if (inTrash || prefs.noSwipe || Math.abs(e.deltaX) <= Math.abs(e.deltaY) || e.ctrlKey) return
+    if (e.target.closest('pre')?.scrollWidth > e.target.clientWidth) return
+    if (e.timeStamp - last > 250) {
+      dx = 0
+      locked = false
+    }
+    last = e.timeStamp
+    if (locked) return
+    dx += e.deltaX
+    if ((dx > 90 && !reading) || (dx < -90 && reading)) {
+      locked = true
+      mode(!reading)
+    }
+  },
+  { passive: true },
+)
+
+function escape() {
+  if (!$('menu').hidden) {
+    $('menu').hidden = true
+    return
+  }
+  if (current) {
+    home()
+    return
+  }
+  if (!$('preferences').hidden) {
+    $('return').click()
+    return
+  }
+  if (selected.size || inTrash) {
+    $('cancel').click()
+    return
+  }
+  if ($('search').value) $('clear').click()
+  else $('search').blur()
+}
+document.addEventListener('keydown', (e) => {
+  if (document.querySelector('dialog[open]')) return
+  if (e.key === 'Escape') {
+    e.preventDefault()
+    escape()
+    return
+  }
+  if (!current && !$('home').hidden && document.activeElement !== $('search')) {
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'a') {
+      e.preventDefault()
+      $('all').click()
+    }
+    if (selected.size && !inTrash && ['Backspace', 'Delete'].includes(e.key)) $('trash').click()
+  }
+  if (current && (e.ctrlKey || e.metaKey)) {
+    if (e.key === 'Enter') {
+      e.preventDefault()
+      home()
+    }
+    if (e.key.toLowerCase() === 's' && !e.shiftKey) {
+      e.preventDefault()
+      flush()
+    }
+  }
+})
+api.command((id) => {
+  if (id === 'received' || id === 'synced') {
+    status()
+    if (id === 'synced' || !flush()) return
+    notes = api.list()
+    if (current && reading) {
+      const fresh = notes.find((n) => n.id === current.id)
+      if (fresh && fresh.deleted !== inTrash) home()
+      else if (fresh && fresh.rev !== current.rev) openNote(fresh)
+    } else if (!$('home').hidden) render()
+    return
+  }
+  if (document.querySelector('dialog[open]')) return
+  switch (id) {
+    case 'search':
+      if (flush()) {
+        inTrash = false
+        home()
+        $('search').focus()
+      }
+      break
+    case 'newNote':
+      $('newNote').click()
+      break
+    case 'exportNote':
+      if (current) $('exportNote').click()
+      break
+    case 'preview':
+      if (current && !inTrash) mode(!reading)
+      break
+    case 'sync':
+      showSync()
+      break
+    case 'settings':
+      if (flush()) {
+        current = null
+        inTrash = false
+        settingsPage()
+      }
+      break
+    case 'importNotes':
+      importNotes()
+  }
+})
+
+// Material touch feedback follows the press origin, including on the card grid.
+document.addEventListener(
+  'pointerdown',
+  (event) => {
+    const target = event.target.closest('button,.card')
+    if (!target || !effects() || event.button !== 0 || event.target.matches('input')) return
+    const rect = target.getBoundingClientRect()
+    const x = event.clientX - rect.left,
+      y = event.clientY - rect.top
+    const radius = Math.hypot(Math.max(x, rect.width - x), Math.max(y, rect.height - y))
+    const wave = make('span', 'ripple')
+    wave.setAttribute('aria-hidden', 'true')
+    wave.style.cssText =
+      'left:' + x + 'px;top:' + y + 'px;width:' + 2 * radius + 'px;height:' + 2 * radius + 'px'
+    target.append(wave)
+    wave.animate(
+      [
+        { opacity: 0.13, transform: 'translate(-50%,-50%) scale(0)' },
+        { opacity: 0, transform: 'translate(-50%,-50%) scale(1)' },
+      ],
+      { duration: 380, easing: 'ease-out' },
+    ).onfinish = () => wave.remove()
+  },
+  true,
+)

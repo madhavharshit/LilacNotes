@@ -1,0 +1,344 @@
+const root = document.documentElement
+const systemDark = matchMedia('(prefers-color-scheme: dark)')
+let syncLabel = 'Set up sync'
+const palette = [
+  '',
+  '#fbd9d4',
+  '#fce38a',
+  '#fbffb1',
+  '#f08a5d',
+  '#ea5455',
+  '#ff2e63',
+  '#609966',
+  '#557153',
+  '#00adb5',
+  '#3f72af',
+  '#950101',
+  '#222831',
+]
+function appearance() {
+  const dark = prefs.system ? systemDark.matches : prefs.dark
+  root.classList.toggle('mac', api.mac)
+  root.classList.toggle('dark', dark)
+  root.classList.toggle('amoled', !!prefs.amoled)
+  root.classList.toggle('black', !!(prefs.amoled && prefs.black))
+  root.style.setProperty('--radius', prefs.radius + 'px')
+  root.style.setProperty('--font', prefs.font + 'px')
+  root.style.setProperty('--note', prefs.mono ? 'ui-monospace,monospace' : 'Roboto,sans-serif')
+  $('editor').classList.toggle('minimal', !!prefs.minimal)
+  $('home').classList.toggle('wide', !!prefs.wide)
+  const tint = prefs.accent
+  for (const key of ['primary', 'on', 'card', 'bg', 'low', 'high'])
+    root.style.removeProperty('--' + key)
+  if (tint) {
+    const base = getComputedStyle(root)
+    for (const key of ['card', 'bg', 'low', 'high']) {
+      if (dark && prefs.amoled && (key !== 'card' || prefs.black)) continue
+      const value = base.getPropertyValue('--' + key)
+      root.style.setProperty(
+        '--' + key,
+        'color-mix(in srgb,' + value + ',' + tint + ' ' + (key === 'bg' ? 3 : 8) + '%)',
+      )
+    }
+    root.style.setProperty(
+      '--primary',
+      'color-mix(in srgb,' + tint + ',' + (dark ? 'white 57%' : 'black 45%') + ')',
+    )
+    if (dark) root.style.setProperty('--on', '#202129')
+  }
+  api.protect(!!prefs.protect)
+}
+function change(key, value) {
+  prefs[key] = value
+  localStorage.setItem('appearance', JSON.stringify(prefs))
+  appearance()
+}
+systemDark.onchange = appearance
+function slider(key, title, min, max) {
+  const el = make('div'),
+    input = make('input'),
+    out = make('output')
+  input.type = 'range'
+  input.min = min
+  input.max = max
+  input.value = out.textContent = prefs[key]
+  input.oninput = () => (out.textContent = input.value)
+  el.append(input, out)
+  modal(title, el, 'Apply', () => {
+    change(key, Number(input.value))
+    settingsPage('colors', true)
+  })
+}
+function swatches() {
+  const holder = make('div')
+  holder.id = 'swatches'
+  for (const color of palette) {
+    const b = make('button')
+    b.style.background = color || '#4c5e8b'
+    b.title = color || 'Default'
+    if (color === (prefs.accent || '')) b.append(make('i', '', 'check'))
+    b.onclick = () => {
+      change('accent', color)
+      $('modal').close()
+    }
+    holder.append(b)
+  }
+  modal('Accent Color', holder)
+}
+function information() {
+  const el = make('div')
+  const img = make('img')
+  img.id = 'aboutIcon'
+  img.src = 'mark.svg'
+  const link = make('button', '', 'Source code')
+  link.onclick = () => api.link('https://github.com/sawaransh/EasyNotes-Desktop')
+  el.append(
+    img,
+    make('p', '', 'EasyNotes Desktop 0.2.0'),
+    make(
+      'p',
+      '',
+      'Based on Easy Notes by kin69 and contributors. Released under GPL-3.0-or-later.',
+    ),
+    link,
+  )
+  modal('About', el)
+}
+function settingsPage(page = 'settings', keep = false) {
+  screen('preferences')
+  const content = $('options')
+  const scroll = content.scrollTop
+  content.replaceChildren()
+  $('return').onclick = () => (page === 'settings' ? home() : settingsPage())
+  const headings = {
+    settings: 'Settings',
+    colors: 'Colors & Styles',
+    behavior: 'Behavior',
+    tools: 'Tools',
+    privacy: 'Privacy',
+    backup: 'Backup',
+  }
+  $('heading').textContent = headings[page]
+  const group = (...items) => {
+    const block = make('div', 'block')
+    for (const entry of items.filter(Boolean)) {
+      const [icon, title, description, action] = entry
+      const b = make('button', 'setting')
+      const text = make('span', 'text', title)
+      const glyph = make('i', '', icon)
+      if (description)
+        text.append(make('small', title === 'Device sync' ? 'sync-label' : '', description))
+      if (page === 'settings') b.append(text, glyph)
+      else {
+        b.classList.add('sub')
+        b.append(glyph, text)
+        if (typeof action === 'string') {
+          b.setAttribute('role', 'switch')
+          b.setAttribute('aria-checked', String(!!prefs[action]))
+          b.append(make('span', 'switch'))
+        } else b.append(make('i', '', 'chevron_right'))
+      }
+      b.onclick = () => {
+        if (typeof action === 'function') return action()
+        change(action, !prefs[action])
+        settingsPage(page, true)
+      }
+      block.append(b)
+    }
+    content.append(block)
+  }
+  if (page === 'settings') {
+    const support = make('button', 'setting support')
+    support.append(
+      make('span', 'text', 'Support'),
+      make('small', '', 'Show your love'),
+      make('i', '', 'chevron_right'),
+    )
+    support.onclick = () => api.link('https://ko-fi.com/kin69_')
+    content.append(support)
+    group(
+      ['palette', 'Colors & Styles', 'Themes • Size • Font', () => settingsPage('colors')],
+      ['text_fields', 'Behavior', 'Markdown • Editing • Preview', () => settingsPage('behavior')],
+    )
+    group(
+      ['cloud', 'Device sync', syncLabel, showSync],
+      ['backup', 'Backup', 'Import • Export', () => settingsPage('backup')],
+      ['privacy_tip', 'Privacy', 'Screen protection', () => settingsPage('privacy')],
+      ['work', 'Tools', 'Notes • Trash', () => settingsPage('tools')],
+    )
+    group(['info', 'About', 'Version • Developers • License', information])
+  } else if (page === 'colors') {
+    group(['filter_none', 'Minimalistic Mode', 'Use a compact editor toolbar', 'minimal'])
+    group(
+      ['brightness_auto', 'System Theme', 'Adapt app theme based on system settings', 'system'],
+      !prefs.system && ['dark_mode', 'Dark Theme', 'Use dark colors', 'dark'],
+      ['palette', 'Accent Color', 'Choose a custom accent color for the theme', swatches],
+      ['brightness_3', 'Amoled Colors', 'Use black color for background', 'amoled'],
+      prefs.amoled && [
+        'contrast',
+        'Extreme Amoled Mode',
+        'Use black note cards with outlines',
+        'black',
+      ],
+    )
+    group(
+      [
+        'rounded_corner',
+        'Radius',
+        'Customize border radius',
+        () => slider('radius', 'Radius', 0, 40),
+      ],
+      ['grid_view', 'Grid view', 'Switch between grid and single column', 'grid'],
+      ['sort', 'Sort Descending', 'Sort notes by their creation time', 'descending'],
+    )
+    group(
+      ['search', 'Scale Search Bar Width', 'Make search bar match width of notes', 'wide'],
+      [
+        'text_fields',
+        'Font Size',
+        'Change the size of text in notes',
+        () => slider('font', 'Font Size', 12, 28),
+      ],
+      ['font_download', 'Monospace Font', 'Use fixed-width text in notes', 'mono'],
+    )
+  } else if (page === 'behavior') {
+    group(
+      ['text_fields', 'Markdown', 'Format notes and show the editing toolbar', 'markdown'],
+      ['edit', 'Always open in edit mode', 'Start editing when you open a note', 'edit'],
+      ['title', 'Show only title', 'Hide descriptions on cards with a title', 'onlyTitle'],
+      [
+        'swipe',
+        'Disable swipe in edit mode',
+        'Use the pencil and eye buttons to switch views',
+        'noSwipe',
+      ],
+    )
+  } else if (page === 'tools') {
+    group(
+      ['notes', 'Notes', notes.filter((n) => !n.deleted).length + ' notes', () => home(true)],
+      [
+        'delete',
+        'Trash',
+        notes.filter((n) => n.deleted).length + ' deleted notes',
+        () => {
+          inTrash = true
+          home(true)
+        },
+      ],
+    )
+  } else if (page === 'privacy') {
+    group([
+      'security',
+      'Screen Protection',
+      'Request screen capture protection from the operating system',
+      'protect',
+    ])
+    content.append(
+      make(
+        'p',
+        '',
+        'Screen capture protection depends on macOS and the recording app. Android vault entries stay on your phone.',
+      ),
+    )
+  } else if (page === 'backup') {
+    group(
+      [
+        'cloud_download',
+        'Import notes',
+        'Markdown, text or unpassworded Android v4 backup ZIP',
+        importNotes,
+      ],
+      [
+        'file_download',
+        'Export notes',
+        'Save all regular notes as Markdown files in a ZIP',
+        async () => {
+          try {
+            if (await api.exportAll()) toast('Notes exported.')
+          } catch {
+            toast('Could not export notes.')
+          }
+        },
+      ],
+    )
+    content.append(
+      make(
+        'p',
+        '',
+        'This export includes Markdown text. Images on this computer stay in the local attachments folder.',
+      ),
+    )
+  }
+  content.scrollTop = keep ? scroll : 0
+  if (!keep && effects())
+    content.animate([{ opacity: 0, transform: 'translateX(30px)' }, {}], {
+      duration: 190,
+      easing: 'ease-out',
+    })
+}
+$('settings').onclick = () => settingsPage()
+const dialog = $('syncDialog')
+let pairing = ''
+async function status(action = 'status') {
+  const state = await api.sync(action, $('address').value)
+  syncLabel = state.address
+    ? state.last
+      ? 'Synced ' +
+        new Date(state.last).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+      : 'Waiting for device'
+    : state.configured
+      ? 'Reconnect Wi-Fi'
+      : 'Set up sync'
+  if (!$('preferences').hidden && $('heading').textContent === 'Settings') {
+    const sub = $('options').querySelector('.sync-label')
+    if (sub) sub.textContent = syncLabel
+  }
+  if (action === 'status') return
+  pairing = state.code
+  $('address').replaceChildren(...state.addresses.map((ip) => new Option(ip, ip)))
+  if (state.address && !state.addresses.includes(state.address)) {
+    $('address').add(new Option(state.address + ' (offline)', state.address))
+  }
+  if (state.address) $('address').value = state.address
+  $('pair').hidden = !pairing
+  $('enable').hidden = !!pairing
+  $('disable').hidden = !state.configured
+  $('enable').disabled = !state.addresses.length
+  $('syncInfo').textContent = !state.addresses.length
+    ? 'Join a private Wi-Fi network to enable sync.'
+    : pairing
+      ? ''
+      : 'Enable sync only on a trusted network.'
+  if (state.qr) $('qr').src = state.qr
+}
+$('address').onchange = () => {
+  $('pair').hidden = true
+  $('enable').hidden = false
+}
+const showSync = async () => {
+  await status('show')
+  dialog.showModal()
+}
+$('close').onclick = () => dialog.close()
+dialog.onclose = () => {
+  pairing = ''
+  $('qr').removeAttribute('src')
+}
+$('copy').onclick = async () => {
+  await navigator.clipboard.writeText(pairing)
+  $('syncInfo').textContent = 'Private pairing code copied.'
+}
+$('enable').onclick = async () => {
+  $('enable').disabled = true
+  try {
+    await status('enable')
+  } catch {
+    $('syncInfo').textContent = 'Could not listen on this address. Check Wi-Fi and port 47321.'
+  } finally {
+    $('enable').disabled = false
+  }
+}
+$('disable').onclick = () => status('disable')
+appearance()
+home()
+status()

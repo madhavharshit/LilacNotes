@@ -6,6 +6,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.QrCodeScanner
+import androidx.compose.material.icons.rounded.Computer
+import com.kin.easynotes.presentation.screens.settings.settings.shapeManager
+import com.kin.easynotes.presentation.screens.settings.widgets.ActionType
+import com.kin.easynotes.presentation.screens.settings.widgets.SettingsBox
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
@@ -59,24 +65,54 @@ fun SyncScreen(settings: SettingsViewModel, nav: NavController, model: SyncModel
     }
     val candidate = remember(code) { runCatching { Pairing(code.trim()).address }.getOrNull() }
     val address = remember(paired) { runCatching { Pairing(paired).address }.getOrNull() }
+    val radius = settings.settings.value.cornerRadius
+    val colors = MaterialTheme.colorScheme
     SettingsScaffold(settings, "Desktop sync", { nav.navigateUp() }) {
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            Text(address?.let { "Paired with $it" } ?: "Connect a computer", style = MaterialTheme.typography.titleLarge)
-            Text("On the same Wi-Fi, open Device sync on your computer. Scan its private QR code or paste the pairing code.")
-            Text("Sync shares all regular notes and deletions with this computer. Vault notes stay on this device. Moving an already shared note to the vault leaves a copy in desktop Trash.")
-            OutlinedButton(enabled = !busy, onClick = {
-                scan.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE)
-                    .setBeepEnabled(false).setPrompt("Scan the EasyNotes QR code").setOrientationLocked(false))
-            }) { Text("Scan QR code") }
-            OutlinedTextField(value = code, onValueChange = { code = it }, singleLine = true,
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+            SettingsBox(
+                radius = shapeManager(isFirst = true, radius = radius),
+                title = address?.let { "Paired with $it" } ?: "Connect a computer",
+                description = "On the same Wi-Fi, open Settings → Device sync on your computer.",
+                icon = Icons.Rounded.Computer,
+                actionType = ActionType.TEXT
+            )
+            SettingsBox(
+                radius = shapeManager(isLast = true, radius = radius),
+                title = "Scan QR code",
+                description = "Use the private code shown on your computer",
+                icon = Icons.Rounded.QrCodeScanner,
+                actionType = ActionType.CUSTOM,
+                customAction = { close ->
+                    LaunchedEffect(Unit) {
+                        if (!busy) scan.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE)
+                            .setBeepEnabled(false).setPrompt("Scan the EasyNotes QR code").setOrientationLocked(false))
+                        close()
+                    }
+                }
+            )
+            Spacer(Modifier.height(18.dp))
+            TextField(
+                value = code, onValueChange = { code = it }, singleLine = true,
                 enabled = !busy, label = { Text("Pairing code") },
+                placeholder = { Text("Or paste a code here") },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
+                visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth(),
+                shape = shapeManager(isBoth = true, radius = radius),
+                colors = TextFieldDefaults.colors(
+                    focusedContainerColor = colors.surfaceContainer,
+                    unfocusedContainerColor = colors.surfaceContainer,
+                    focusedIndicatorColor = androidx.compose.ui.graphics.Color.Transparent,
+                    unfocusedIndicatorColor = androidx.compose.ui.graphics.Color.Transparent
+                )
+            )
+            Spacer(Modifier.height(12.dp))
+            Text("Sync shares regular notes and deletions. Vault entries stay on this device. Moving a shared note to the vault leaves a copy in desktop Trash.",
+                style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
             if (candidate != null) Text("Share with $candidate only if this is your computer.")
             if (code.isNotBlank() && candidate == null) Text("Invalid pairing code")
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Button(enabled = !busy && (candidate != null || (code.isBlank() && address != null)), onClick = {
+            Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Button(modifier = Modifier.weight(1f).height(48.dp), enabled = !busy && (candidate != null || (code.isBlank() && address != null)), onClick = {
                     busy = true
                     message = "Syncing…"
                     scope.launch {
@@ -95,8 +131,10 @@ fun SyncScreen(settings: SettingsViewModel, nav: NavController, model: SyncModel
                     scope.launch { service.forget(); paired = service.current(); code = ""; message = "Disconnected" }
                 }) { Text("Disconnect") }
             }
-            if (message.isNotBlank()) Text(message)
-            Text("Keep the notes list open to sync automatically every 15 seconds. Edits made offline sync when you reconnect.")
+            if (message.isNotBlank()) Text(message, color = colors.primary, modifier = Modifier.padding(12.dp))
+            Text("Keep the notes list open to sync every 15 seconds. Offline edits sync when you reconnect.",
+                style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
         }
     }
 }

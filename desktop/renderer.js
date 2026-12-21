@@ -1,266 +1,427 @@
 const api = window.notesAPI
-const $ = id => document.getElementById(id)
-const article = document.querySelector('article')
-const markdown = window.markdownit({html:false,breaks:true})
-markdown.renderer.rules.image = (tokens,i) => '[Image: '+markdown.utils.escapeHtml(tokens[i].content)+']'
-lucide.createIcons()
-if(api.mac) document.body.classList.add('mac')
-else document.querySelector('kbd').textContent='Ctrl N'
-
-let notes = api.list() || []
-let current = null, filter='all', reading=false, dirty=false, alphabetical=false
-let timer, notice
-const brief = ms => new Date(ms).toLocaleDateString(undefined,{month:'short',day:'numeric'})
-function toast(message) {
-  $('toast').textContent=message
-  $('toast').hidden=false
-  clearTimeout(notice)
-  notice=setTimeout(()=>$('toast').hidden=true,3500)
+const $ = (id) => document.getElementById(id)
+const make = (tag, cls, text) => {
+  const el = document.createElement(tag)
+  if (cls) el.className = cls
+  if (text !== undefined) el.textContent = text
+  return el
 }
-function matches(n,f) {
-  return f==='trash' ? n.deleted : !n.deleted && (f==='all'||n.pinned)
+const prefs = {
+  system: true,
+  dark: false,
+  grid: true,
+  descending: true,
+  markdown: true,
+  radius: 32,
+  font: 16,
+  ...JSON.parse(localStorage.getItem('appearance') || '{}'),
 }
-function results() {
-  const q = $('search').value.trim().toLowerCase()
-  return notes.filter(n=>matches(n,filter) && (n.title+' '+n.body).toLowerCase().includes(q))
-    .sort((a,b)=>Number(b.pinned)-Number(a.pinned) || (alphabetical ? a.title.localeCompare(b.title) : b.modified-a.modified))
+let notes = api.list() || [],
+  current = null,
+  dirty = false,
+  reading = false,
+  inTrash = false
+let saveTimer,
+  toastTimer,
+  formatPage = 0
+const selected = new Set()
+const body = $('body')
+const effects = () => !matchMedia('(prefers-reduced-motion: reduce)').matches
+function toast(text) {
+  clearTimeout(toastTimer)
+  $('toast').textContent = text
+  $('toast').hidden = false
+  toastTimer = setTimeout(() => ($('toast').hidden = true), 3000)
 }
-function sidebar() {
-  for(const button of document.querySelectorAll('nav button')) {
-    button.classList.toggle('active',button.dataset.filter===filter)
-    button.querySelector('span').textContent=notes.filter(n=>matches(n,button.dataset.filter)).length
+function screen(id) {
+  $('menu').hidden = true
+  $('toast').hidden = true
+  for (const main of document.querySelectorAll('main')) main.hidden = main.id !== id
+}
+function modal(title, content, action, fn) {
+  const dialog = $('modal')
+  dialog.classList.toggle('info-sheet', title === 'Information')
+  $('dialogTitle').textContent = title
+  $('content').replaceChildren(content)
+  $('dismiss').textContent = action ? 'Cancel' : 'Close'
+  $('dismiss').onclick = () => dialog.close()
+  $('accept').hidden = !action
+  $('accept').classList.toggle('danger', action === 'Delete')
+  $('accept').textContent = action || ''
+  $('accept').onclick = () => {
+    dialog.close()
+    fn?.()
   }
-  $('sectionName').textContent=$('search').value?'Results':alphabetical?'By title':'Recent'
-  const list=$('list')
-  list.replaceChildren()
-  for(const n of results()) {
-    const card=document.createElement('button')
-    card.className='card'+(current?.id===n.id?' selected':'')
-    if(n.pinned) card.append($('pin').querySelector('svg').cloneNode(true))
-    const name=document.createElement('strong'), description=document.createElement('span')
-    name.textContent=n.title || 'Untitled'
-    description.textContent=brief(n.modified)+'   ·   '+(n.body.trim().slice(0,140).replace(/\s+/g,' ') || 'Empty note')
-    card.append(name,description)
-    const id=n.id
-    card.onclick=()=>{if(flush())show(notes.find(item=>item.id===id))}
-    list.append(card)
-  }
-  if(!list.childElementCount) {
-    const p=document.createElement('p')
-    p.textContent=$('search').value?'No matches':filter==='trash'?'Trash is empty':filter==='pinned'?'No pinned notes':'No notes yet'
-    list.append(p)
-  }
+  dialog.showModal()
 }
-function details() {
-  $('date').textContent='Edited '+new Date(current.modified).toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})
-  const words=current.body.match(/\S+/g)?.length||0
-  $('words').textContent=words+' word'+(words===1?'':'s')
-  $('pin').classList.toggle('active',current.pinned)
-  $('pin').title=current.pinned?'Unpin note':'Pin note'
+function confirmDelete(fn) {
+  modal(
+    'Delete notes?',
+    'The selected notes will move to Trash on this computer and disappear from paired devices.',
+    'Delete',
+    fn,
+  )
 }
-function mode(preview) {
-  reading=preview
-  $('format').hidden=$('body').hidden=reading
-  article.hidden=!reading
-  $('title').readOnly=reading
-  $('write').classList.toggle('active',!reading)
-  $('preview').classList.toggle('active',reading)
-  if(reading) {
-    article.innerHTML=markdown.render(current.body)
-    for (const item of article.querySelectorAll('li')) {
-      const first = item.firstChild
-      if(first?.nodeType===Node.TEXT_NODE && /^\[[ xX]\] /.test(first.textContent)) {
-        const box=document.createElement('input')
-        box.type='checkbox'
-        box.disabled=true
-        box.checked=first.textContent[1]!==' '
-        first.textContent=first.textContent.slice(4)
-        item.prepend(box)
-        item.classList.add('task')
-      }
+function filtered() {
+  const query = $('search').value.trim().toLowerCase()
+  return notes
+    .filter((n) => n.deleted === inTrash && (n.title + '\n' + n.body).toLowerCase().includes(query))
+    .sort((a, b) => (prefs.descending ? -1 : 1) * (a.created - b.created))
+}
+function layout() {
+  if ($('home').hidden) return
+  for (const grid of document.querySelectorAll('.grid')) {
+    const width = grid.clientWidth
+    const count = prefs.grid ? Math.max(2, Math.min(5, Math.floor((width + 12) / 278))) : 1
+    const columns = Array(count).fill(0)
+    const w = (width - (count - 1) * 12) / count
+    for (const el of grid.children) el.style.width = w + 'px'
+    for (const el of grid.children) {
+      const column = columns.indexOf(Math.min(...columns))
+      el.style.left = (w + 12) * column + 'px'
+      el.style.top = columns[column] + 'px'
+      columns[column] += el.offsetHeight + 12
     }
-    article.scrollTop=0
+    grid.style.height = Math.max(...columns) + 'px'
   }
 }
-function show(n,preview=false) {
-  current=n?{...n}:null
-  sidebar()
-  $('editor').hidden=$('tools').hidden=!current
-  $('empty').hidden=!!current
-  $('saveStatus').textContent=current?'Saved locally':''
-  if(!current) {
-    const first=!notes.length
-    $('empty').querySelector('h1').textContent=first?'Your first note':filter==='trash'?'Trash is empty':filter==='pinned'?'No pinned notes':'No notes here'
-    $('empty').querySelector('p').textContent=first?'Capture an idea or bring your notes over from Android.':filter==='trash'?'Deleted notes can be restored here.':filter==='pinned'?'Pin a note to keep it close at hand.':'Start a note or restore one from Trash.'
-    return
+new ResizeObserver(layout).observe($('collection'))
+document.fonts.ready.then(layout)
+$('cards').addEventListener('load', layout, true)
+
+function selection() {
+  const active = selected.size > 0
+  $('selection').hidden = !active && !inTrash
+  $('searchBar').hidden = active || inTrash
+  $('newNote').hidden = inTrash || active
+  $('count').textContent = active ? selected.size : 'Trash'
+  $('cancel').firstChild.textContent = active ? 'close' : 'arrow_back'
+  $('pin').hidden = $('trash').hidden = inTrash
+  $('restore').hidden = !inTrash || !active
+  $('all').disabled = selected.size === filtered().length
+  const pinned = notes.filter((n) => selected.has(n.id)).every((n) => n.pinned)
+  $('pin').title = pinned ? 'Unpin' : 'Pin'
+  $('pin').firstChild.classList.toggle('outline', !pinned)
+  for (const card of document.querySelectorAll('.card')) {
+    card.classList.toggle('selected', selected.has(card.dataset.id))
+    card.setAttribute('aria-pressed', selected.has(card.dataset.id))
   }
-  $('title').value=n.title
-  $('body').value=n.body
-  $('body').scrollTop=0
-  $('pin').hidden=$('trash').hidden=document.querySelector('.tabs').hidden=n.deleted
-  $('restore').hidden=!n.deleted
-  details()
-  mode(preview||n.deleted)
 }
+function select(id, force = false) {
+  if (!force && selected.has(id)) selected.delete(id)
+  else selected.add(id)
+  selection()
+}
+function cardFor(n) {
+  const card = make('div', 'card')
+  card.dataset.id = n.id
+  card.tabIndex = 0
+  card.setAttribute('role', 'button')
+  function part(field, content) {
+    const el = make('div', field === 'title' ? 'name md' : 'md')
+    renderNote(el, content, field, true)
+    card.append(el)
+  }
+  if (n.title.trim()) part('title', n.title.charAt(0).toUpperCase() + n.title.slice(1))
+  if (n.body.trim() && (!prefs.onlyTitle || !n.title.trim())) part('body', n.body)
+  if (!card.childElementCount) part('title', 'Untitled')
+  let hold,
+    long = false
+  card.onpointerdown = (e) => {
+    long = false
+    if (e.button !== 0 || e.target.closest('a,input')) return
+    hold = setTimeout(() => {
+      long = true
+      select(n.id, true)
+    }, 460)
+  }
+  card.onpointerleave = card.onpointercancel = card.onpointerup = () => clearTimeout(hold)
+  card.oncontextmenu = (e) => {
+    e.preventDefault()
+    select(n.id, true)
+  }
+  card.onclick = (e) => {
+    if (long || e.target.closest('a,input')) return
+    if (selected.size || e.metaKey || e.ctrlKey || e.shiftKey) select(n.id)
+    else openNote(n)
+  }
+  card.onkeydown = (e) => {
+    if (e.target !== card) return
+    if (e.key === 'Enter') card.click()
+    if (e.key === ' ') {
+      e.preventDefault()
+      select(n.id)
+    }
+  }
+  return card
+}
+function render(animate = false) {
+  const root = $('cards'),
+    list = filtered()
+  const search = $('search').value.trim()
+  for (const id of selected) if (!list.some((n) => n.id === id)) selected.delete(id)
+  $('settings').hidden = !!search
+  $('clear').hidden = !search
+  $('empty').hidden = !!list.length
+  $('empty').firstChild.textContent = inTrash ? 'delete' : search ? 'search' : 'notes'
+  $('empty').lastChild.textContent = inTrash
+    ? 'Trash is empty.'
+    : search
+      ? 'No notes found.'
+      : 'No created notes.'
+  root.replaceChildren()
+  const pinned = list.filter((n) => n.pinned)
+  function group(items, label) {
+    if (!items.length) return
+    if (label) root.append(make('div', 'group', label))
+    const grid = make('div', 'grid')
+    for (const n of items) grid.append(cardFor(n))
+    root.append(grid)
+  }
+  if (inTrash) group(list)
+  else {
+    group(pinned, 'Pinned')
+    group(
+      list.filter((n) => !n.pinned),
+      pinned.length ? 'Others' : '',
+    )
+  }
+  layout()
+  selection()
+  if (animate && effects())
+    root.animate([{ opacity: 0.1, transform: 'translateY(9px)' }, {}], { duration: 220 })
+}
+function home(clear = false) {
+  if (!flush()) return
+  current = null
+  selected.clear()
+  if (clear) {
+    $('search').value = ''
+    $('collection').scrollTop = 0
+  }
+  screen('home')
+  render(true)
+}
+$('search').oninput = () => {
+  render()
+  $('collection').scrollTop = 0
+}
+$('search').onkeydown = (e) => {
+  if (e.key === 'Enter' && filtered().length) openNote(filtered()[0])
+}
+$('clear').onclick = () => {
+  $('search').value = ''
+  render()
+  $('search').focus()
+}
+$('cancel').onclick = () => {
+  if (selected.size) {
+    selected.clear()
+    selection()
+  } else if (inTrash) {
+    inTrash = false
+    settingsPage('tools')
+  }
+}
+$('all').onclick = () => {
+  for (const n of filtered()) selected.add(n.id)
+  selection()
+}
+async function bulk(update, remove = false) {
+  const targets = notes.filter((n) => selected.has(n.id))
+  if (remove && effects())
+    await Promise.all(
+      [...document.querySelectorAll('.selected.card')].map(
+        (el, i) =>
+          el.animate([{}, { opacity: 0, transform: 'translateX(' + (i % 2 ? 45 : -45) + 'px)' }], {
+            duration: 170,
+          }).finished,
+      ),
+    )
+  for (const n of targets)
+    if (!api.save({ ...n, ...update })) {
+      toast('Could not save all changes.')
+      break
+    }
+  notes = api.list()
+  selected.clear()
+  render(true)
+}
+$('pin').onclick = () =>
+  bulk({ pinned: !notes.filter((n) => selected.has(n.id)).every((n) => n.pinned) })
+$('trash').onclick = () => confirmDelete(() => bulk({ deleted: true }, true))
+$('restore').onclick = () => bulk({ deleted: false }, true)
+
 function flush() {
-  clearTimeout(timer)
-  if(!dirty) return true
-  const saved=api.save(current)
-  if(!saved) {
-    $('saveStatus').textContent='Save failed'
+  clearTimeout(saveTimer)
+  if (!current || !dirty) return true
+  const saved = api.save(current)
+  if (!saved) {
     toast('Could not save. Copy your text before closing.')
     return false
   }
-  if(current.id!==saved.id) {
+  if (saved.id !== current.id) {
+    $('title').value = saved.title
     toast('Concurrent edit saved as a conflict copy.')
-    $('title').value=saved.title
   }
-  dirty=false
-  current=saved
-  notes=api.list()
-  $('saveStatus').textContent='Saved locally'
-  details()
-  sidebar()
+  dirty = false
+  current = saved
+  notes = api.list()
   return true
 }
 function edit() {
-  dirty=true
-  current.title=$('title').value
-  current.body=$('body').value
-  $('saveStatus').textContent='Saving…'
-  clearTimeout(timer)
-  timer=setTimeout(flush,250)
+  current.title = $('title').value
+  current.body = body.value
+  dirty = !!(current.rev || current.title || current.body.trim())
+  clearTimeout(saveTimer)
+  saveTimer = setTimeout(flush, 300)
+  toolbar()
 }
-$('title').oninput=$('body').oninput=edit
-$('title').onkeydown=e=>{if(e.key==='Enter')$('body').focus()}
-window.addEventListener('beforeunload',e=>{if(!flush())e.returnValue=false})
-window.addEventListener('blur',flush)
-$('write').onclick=()=>{mode(false);$('body').focus()}
-$('preview').onclick=()=>{if(flush())mode(true)}
-article.onclick=e=>{
-  const a=e.target.closest('a')
-  if(a) {e.preventDefault();api.link(a.href)}
+function openNote(note) {
+  if (!flush()) return
+  current = note
+    ? { ...note }
+    : {
+        id: crypto.randomUUID(),
+        rev: 0,
+        created: Date.now(),
+        title: '',
+        body: '',
+        pinned: false,
+        deleted: false,
+      }
+  formatPage = 0
+  screen('editor')
+  $('title').value = current.title
+  body.value = current.body
+  body.scrollTop = 0
+  mode(!!note && (!prefs.edit || inTrash), false)
+  if (!reading) $('title').focus()
 }
-function reset() {
-  filter='all'
-  $('search').value=''
-  $('list').scrollTop=0
+function mode(preview, animate = true) {
+  if (!flush()) return
+  reading = preview
+  $('menu').hidden = true
+  $('title').hidden = body.hidden = $('done').hidden = reading
+  $('readTitle').hidden = !reading || !current.title.trim()
+  $('readBody').hidden = !reading
+  $('more').hidden = !reading || inTrash
+  $('modes').hidden = inTrash
+  $('write').classList.toggle('active', !reading)
+  $('preview').classList.toggle('active', reading)
+  if (reading) {
+    renderNote($('readTitle'), current.title, 'title')
+    renderNote($('readBody'), current.body, 'body')
+    $('readBody').scrollTop = 0
+    for (const input of $('page').querySelectorAll('[type=checkbox]')) input.disabled = inTrash
+  } else if (animate) body.focus()
+  toolbar()
+  if (animate && effects())
+    $('page').animate(
+      [{ opacity: 0.3, transform: 'translateX(' + (reading ? 60 : -60) + 'px)' }, {}],
+      { duration: 210, easing: 'ease-out' },
+    )
 }
-$('start').onclick=$('newNote').onclick=()=>{
-  if(!flush())return
-  const n=api.add()
-  if(!n)return toast('Unable to create a note.')
-  reset()
-  notes=api.list()
-  show(n)
-  $('title').focus()
+$('newNote').onclick = () => {
+  inTrash = false
+  openNote()
 }
-$('pin').onclick=()=>{
-  current.pinned=!current.pinned
-  dirty=true
-  if(flush() && filter==='pinned' && !current.pinned)show(results()[0])
+$('back').onclick = $('done').onclick = () => home()
+$('write').onclick = () => mode(false)
+$('preview').onclick = () => mode(true)
+$('title').oninput = body.oninput = edit
+$('title').onkeydown = (e) => {
+  if (e.key === 'Enter') body.focus()
 }
-$('restore').onclick=$('trash').onclick=()=>{
-  if(!flush())return
-  current.deleted=!current.deleted
-  dirty=true
-  if(!flush())return
-  if(current.deleted){toast('Moved to Trash');show(results()[0])}
-  else {reset();show(current)}
+$('more').onclick = () => {
+  $('menu').hidden = !$('menu').hidden
+  $('togglePin').querySelector('span').textContent = current.pinned ? 'Unpin' : 'Pin'
+  $('togglePin').firstChild.classList.toggle('outline', !current.pinned)
+  for (const b of $('menu').children) b.disabled = !current.rev
 }
-$('exportNote').onclick=async()=>{
-  if(current && flush())try {await api.exportFile(current.id)}catch{toast('Export failed. Check file permissions.')}
+document.addEventListener('pointerdown', (e) => {
+  if (!e.target.closest('#menu,#more')) $('menu').hidden = true
+})
+$('menu').onclick = () => ($('menu').hidden = true)
+$('remove').onclick = () =>
+  confirmDelete(() => {
+    current.deleted = dirty = true
+    home()
+  })
+$('togglePin').onclick = () => {
+  current.pinned = !current.pinned
+  dirty = true
+  if (flush()) toast(current.pinned ? 'Pinned' : 'Unpinned')
 }
-$('importEmpty').onclick=$('importNotes').onclick=async()=>{
-  if(!flush())return
-  try {
-    const count=await api.importFiles()
-    if(count===null)return
-    reset()
-    notes=api.list()
-    show(results()[0])
-    toast(count+' notes imported. Vault notes and duplicates are skipped.')
-  }catch{toast('Use Markdown, text, or an unpassworded EasyNotes v4 ZIP up to 32 MB.')}
+$('copyText').onclick = async () => {
+  await navigator.clipboard.writeText(current.body)
+  toast('Copied')
 }
-for(const button of document.querySelectorAll('nav button'))button.onclick=()=>{
-  if(!flush())return
-  filter=button.dataset.filter
-  $('search').value=''
-  show(results()[0])
-}
-$('sort').onclick=()=>{alphabetical=!alphabetical;sidebar()}
-$('search').oninput=sidebar
-$('search').onkeydown=e=>{
-  if(e.key==='Enter' && results().length && flush())show(results()[0])
-  if(e.key==='Escape'){$('search').value='';sidebar()}
-}
-$('toggle').onclick=()=>document.body.classList.toggle('collapsed')
-function format(button) {
-  const area=$('body')
-  const wrap=button.dataset.wrap || ''
-  const prefix=button.dataset.prefix || ''
-  const start=prefix?area.value.lastIndexOf('\n',area.selectionStart-1)+1:area.selectionStart
-  const text=area.value.slice(start,area.selectionEnd)
-  area.focus()
-  area.setSelectionRange(start,area.selectionEnd)
-  document.execCommand('insertText',false,prefix ? prefix+text.split('\n').join('\n'+prefix) : wrap+text+wrap)
-  if(wrap)area.setSelectionRange(start+wrap.length,start+wrap.length+text.length)
-  edit()
-}
-for(const button of document.querySelectorAll('#format button'))button.onclick=()=>format(button)
-$('body').onkeydown=e=>{
-  if(!(e.metaKey||e.ctrlKey))return
-  const index={b:1,i:2}[e.key.toLowerCase()]
-  if(index){e.preventDefault();format(document.querySelectorAll('#format button')[index])}
-}
-
-const dialog=document.querySelector('dialog')
-let pairing=''
-async function status(action='status') {
-  const state=await api.sync(action,$('address').value)
-  $('state').textContent=state.address ? (state.last?'Synced '+new Date(state.last).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}):'Waiting for device') : state.configured?'Reconnect Wi-Fi':'Set up sync'
-  if(action==='status')return
-  pairing=state.code
-  $('address').replaceChildren(...state.addresses.map(ip=>new Option(ip,ip)))
-  if(state.address && !state.addresses.includes(state.address)){
-    $('address').add(new Option(state.address+' (offline)',state.address))
+$('info').onclick = () => {
+  const items = document.createDocumentFragment()
+  for (const [label, value] of [
+    ['Created Time', new Date(current.created).toLocaleString()],
+    ['Words', current.body.match(/\S+/g)?.length || 0],
+    ['Characters', current.body.length],
+  ]) {
+    const row = make('p', '', label)
+    row.append(make('strong', '', value))
+    items.append(row)
   }
-  if(state.address)$('address').value=state.address
-  $('pair').hidden=!pairing
-  $('enable').hidden=!!pairing
-  $('disable').hidden=!state.configured
-  $('enable').disabled=!state.addresses.length
-  $('syncInfo').textContent=!state.addresses.length?'Join a private Wi-Fi network to enable sync.':pairing?'':'Enable sync only on a trusted network.'
-  if(state.qr)$('qr').src=state.qr
+  modal('Information', items)
 }
-$('address').onchange=()=>{
-  $('pair').hidden=true
-  $('enable').hidden=false
+$('exportNote').onclick = async () => {
+  if (!current || !flush() || !current.rev) return
+  try {
+    await api.exportFile(current.id)
+  } catch {
+    toast('Could not export the note.')
+  }
 }
-$('pairEmpty').onclick=$('sync').onclick=async()=>{await status('show');dialog.showModal()}
-$('close').onclick=()=>dialog.close()
-dialog.onclose=()=>{pairing='';$('qr').removeAttribute('src')}
-$('copy').onclick=async()=>{await navigator.clipboard.writeText(pairing);$('syncInfo').textContent='Private pairing code copied.'}
-$('enable').onclick=async()=>{
-  $('enable').disabled=true
-  try{await status('enable')}catch{$('syncInfo').textContent='Could not listen on this address. Check Wi-Fi and port 47321.'}
-  finally{$('enable').disabled=false}
+async function importNotes() {
+  if (!flush()) return
+  try {
+    const count = await api.importFiles()
+    if (count === null) return
+    notes = api.list()
+    inTrash = false
+    home(true)
+    toast(count + ' imported. Vault notes and duplicates are skipped.')
+  } catch {
+    toast('Use Markdown, text, or an unpassworded EasyNotes v4 ZIP up to 32 MB.')
+  }
 }
-$('disable').onclick=()=>status('disable')
-api.command(id=>{
-  if(id==='received'||id==='synced'){
-    status()
-    if(id==='synced'||!flush())return
-    notes=api.list()
-    const next=notes.find(n=>n.id===current?.id && matches(n,filter))
-    if(!next || next.rev!==current?.rev)show(next||results()[0],reading)
-    else sidebar()
+window.addEventListener('blur', flush)
+window.addEventListener('beforeunload', (e) => {
+  if (!flush()) e.returnValue = false
+})
+
+document.addEventListener('click', (event) => {
+  const a = event.target.closest('.md a')
+  if (a) {
+    event.preventDefault()
+    if (!selected.size) api.link(a.href)
+  }
+})
+document.addEventListener('change', (event) => {
+  const input = event.target
+  if (!input.matches('input[data-line]') || inTrash) return
+  const card = input.closest('.card')
+  const n = card ? notes.find((item) => item.id === card.dataset.id) : current
+  const field = input.closest('.md').dataset.field
+  const lines = n[field].split('\n')
+  const i = Number(input.dataset.line)
+  lines[i] = lines[i].replace(/\[[ xX]\]/, input.checked ? '[X]' : '[ ]')
+  const saved = api.save({ ...n, [field]: lines.join('\n') })
+  if (!saved) {
+    input.checked = !input.checked
+    toast('Unable to save task.')
     return
   }
-  if(dialog.open)return
-  if(id==='search'){document.body.classList.remove('collapsed');$('search').focus();return}
-  if(id==='preview'){if(current&&!current.deleted)mode(!reading);return}
-  if(!$(id).hidden)$(id).click()
+  notes = api.list()
+  if (card) render()
+  else {
+    current = saved
+    $(field).value = saved[field]
+  }
 })
-show(results()[0])
-status()
